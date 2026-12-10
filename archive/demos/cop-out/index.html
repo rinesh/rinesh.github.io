@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Play Cop Out | R blog</title>
+<link rel="canonical" href="https://rinesh.github.io/archive/demos/cop-out/">
+<style>
+*{box-sizing:border-box}
+body{background:#171a15;color:#f4ebd8;margin:0;min-height:100vh;display:grid;place-items:center;padding:24px 12px;font:15px/1.5 Arial,sans-serif}
+main{width:min(100%,720px)}
+header,footer{padding:0 1px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{margin-bottom:10px} footer{margin-top:11px;color:#d4cfbd;font-size:13px;align-items:flex-start}
+a{color:#ffdaa0} h1{margin:0;font-size:24px;font-weight:750} .eyebrow{font:700 10px/1.5 Arial,sans-serif;letter-spacing:.17em;text-transform:uppercase;color:#e8bb77;margin:0}
+.frame{isolation:isolate;position:relative;aspect-ratio:4/3;background:#353929;overflow:hidden;border:1px solid #717561}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+button{cursor:pointer;font:inherit;font-weight:bold;background:#f3df98;color:#292913;border:1px solid #cbb47a;border-radius:5px;padding:8px 13px}
+button:focus-visible,canvas:focus-visible{outline:3px solid #fff;outline-offset:-3px}
+#mute{background:transparent;color:#f6e8c7;border-color:#777c68;font-size:13px;white-space:nowrap}
+#hud{position:absolute;right:3%;top:2%;pointer-events:none;font-weight:bold;background:#161810c9;padding:2px 9px}
+#overlay{position:absolute;inset:18% 14%;display:grid;place-content:center;justify-items:center;text-align:center;background:#232c1bea;border:1px solid #d2c792;border-radius:8px;padding:5%;box-shadow:0 4px 17px #141b17b5}
+[hidden]{display:none!important}
+#overlay h2{color:#ffdaa0;font-size:clamp(23px,5vw,49px);line-height:1;margin:0} #overlay p{margin:.7em 0 1.0em;font-size:clamp(12px,2.9vw,16px)}
+#overlay button{font-size:clamp(13px,2.9vw,16px)}
+@media(max-width:430px){body{padding:14px 8px} footer{flex-wrap:wrap}}
+</style>
+<main>
+<header><div><p class="eyebrow">R blog / 2011 game archive</p><h1>Cop Out</h1></div><button id="mute" aria-pressed="false">Sound on</button></header>
+<div class="frame">
+  <canvas width="640" height="480" id="field" tabindex="0" aria-label="Cop Out playfield. Move the mouse or drag to line up the four cops. Arrow keys also move them."></canvas>
+  <output id="hud">Score: 0</output>
+  <section id="overlay" aria-labelledby="scene"><h2 id="scene">Cop Out</h2><p id="help">Move the four cops together. Keep the thief from escaping.</p><button id="go" disabled>Loading…</button></section>
+</div>
+<footer><span>Mouse or drag to aim. A block earns a point and speeds up the thief.</span><span><a href="../../cop-out.html">Original post, source and videos</a></span></footer>
+<audio id="music" loop preload="none"></audio>
+</main>
+<script>(function(root){
+  "use strict";
+  const W=640,H=480,R=15,DT=1/240;
+  const guards=[
+    {name:"bottom",x:320,y:420,a:0},
+    {name:"top",x:320,y:60,a:Math.PI},
+    {name:"left",x:60,y:240,a:Math.PI/2},
+    {name:"right",x:550,y:240,a:-Math.PI/2}
+  ];
+  // From policemanbottom's CAPX polygon, in image UV coordinates.
+  const poly=[[0,.207031],[.508475,.03125],[1,.199219],[1,1],[0,1]];
+  const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
+  function fresh(best=0){
+    return {mode:"ready",score:0,best,t:0,pointer:{x:320,y:240},runner:{x:320,y:240,vx:250,vy:0}};
+  }
+  function aim(s,x,y){s.pointer.x=clamp(x,0,W);s.pointer.y=clamp(y,0,H);}
+  function start(s){if(s.mode==="ready")s.mode="playing";}
+  function reset(s){return fresh(s.best);}
+  function activeGuards(s){
+    return guards.map(g=>({...g,x:g.a===0||g.a===Math.PI?s.pointer.x:g.x,y:g.a===0||g.a===Math.PI?g.y:s.pointer.y}));
+  }
+  function contact(r,g){
+    if(Math.hypot(r.x-g.x,r.y-g.y)>82)return null;
+    const c=Math.cos(g.a),sn=Math.sin(g.a), dx=r.x-g.x,dy=r.y-g.y;
+    const x=dx*c+dy*sn,y=-dx*sn+dy*c;
+    let near,dist=Infinity,inside=true;
+    const pts=poly.map(([u,v])=>[(u-.508475)*120,(v-.5)*55]);
+    for(let i=0;i<pts.length;i++){
+      const [ax,ay]=pts[i],[bx,by]=pts[(i+1)%pts.length];
+      const ex=bx-ax,ey=by-ay,len=Math.hypot(ex,ey);
+      const u=clamp(((x-ax)*ex+(y-ay)*ey)/(len*len),0,1),qx=ax+u*ex,qy=ay+u*ey;
+      const d=Math.hypot(x-qx,y-qy);
+      if(ex*(y-ay)-ey*(x-ax)<0)inside=false;
+      if(d<dist){dist=d;near={qx,qy,nx:ey/len,ny:-ex/len};}
+    }
+    if(!inside&&dist>=R)return null;
+    const {qx,qy}=near;
+    let nx=near.nx,ny=near.ny;
+    if(!inside&&dist>1e-5){nx=(x-qx)/dist;ny=(y-qy)/dist;}
+    return {nx:nx*c-ny*sn,ny:nx*sn+ny*c,push:(inside?R+dist:R-dist)+.05};
+  }
+  function step(s,dt=DT){
+    if(s.mode!=="playing")return;
+    const r=s.runner;s.t+=dt;
+    r.x+=r.vx*dt;r.y+=r.vy*dt;
+    for(const g of activeGuards(s)){
+      const hit=contact(r,g);
+      if(!hit)continue;
+      const {nx,ny,push}=hit;
+      r.x+=nx*push;r.y+=ny*push;
+      const vn=nx*r.vx+ny*r.vy;
+      if(vn>=0)continue;
+      r.vx-=2*vn*nx;r.vy-=2*vn*ny;
+      const v=Math.hypot(r.vx,r.vy);
+      r.vx*=(v+1)/v;r.vy*=(v+1)/v;s.score++;
+    }
+    if(r.x< -35||r.x>W+35||r.y< -35||r.y>H+35){
+      s.mode="score";s.best=Math.max(s.best,s.score);
+    }
+  }
+  const api={W,H,DT,fresh,aim,start,reset,activeGuards,step};
+  if(typeof module!=="undefined"&&module.exports)module.exports=api;else root.CopOut=api;
+})(typeof window==="undefined"?null:window);
+</script>
+<script>
+"use strict";
+async function archiveAssets() {
+  const fetchResult = await fetch("../../downloads/copouttutorial.zip");
+  if (!fetchResult.ok) throw new Error("The restored asset archive could not load. Try reloading.");
+  const buf = await fetchResult.arrayBuffer();
+  function openZip(buffer) {
+    const data = new DataView(buffer), bytes = new Uint8Array(buffer), decoder = new TextDecoder();
+    const entries = new Map();
+    let end = -1;
+    for (let i = data.byteLength - 22; i >= Math.max(0,data.byteLength - 65557); i--) {
+      if (data.getUint32(i,true) === 0x06054b50 && i+22+data.getUint16(i+20,true)===data.byteLength) { end=i; break; }
+    }
+    if (end < 0) throw new Error("The restored archive could not be read.");
+    let i = data.getUint32(end+16,true);
+    const count = data.getUint16(end+10,true);
+    for (let n=0;n<count;n++) {
+      if (data.getUint32(i,true)!==0x02014b50) throw new Error("The restored archive directory could not be read.");
+      const size=data.getUint32(i+20,true), method=data.getUint16(i+10,true);
+      const nameLen=data.getUint16(i+28,true), extraLen=data.getUint16(i+30,true), commentLen=data.getUint16(i+32,true);
+      const local=data.getUint32(i+42,true), name=decoder.decode(bytes.subarray(i+46,i+46+nameLen)).replaceAll("\\","/");
+      if (data.getUint32(local,true)!==0x04034b50) throw new Error("An original asset could not be found.");
+      const start=local+30+data.getUint16(local+26,true)+data.getUint16(local+28,true);
+      entries.set(name,{method,bytes:bytes.subarray(start,start+size)});
+      i+=46+nameLen+extraLen+commentLen;
+    }
+    return async name => {
+      const e=entries.get(name);
+      if (!e) throw new Error("An original asset is missing.");
+      if (e.method===0) return e.bytes.slice();
+      if (e.method!==8) throw new Error("An unsupported archive entry was found.");
+      const ds = new DecompressionStream("deflate-raw");
+      return new Uint8Array(await new Response(new Blob([e.bytes]).stream().pipeThrough(ds)).arrayBuffer());
+    };
+  }
+  const fromArchive = openZip(buf);
+  const capx = await fromArchive("full.capx"), original=openZip(capx.buffer);
+  const load = async (path,type)=>URL.createObjectURL(new Blob([await original(path)],{type}));
+  const png=(name)=>load("Animations/"+name+".png","image/png");
+  const [board,cop,logo,thief,music]=await Promise.all([
+    png("GameScreen/Default/000"),png("policemanbottom/Default/000"),png("rgames_small/Default/000"),
+    Promise.all(Array.from({length:6},(_,i)=>png("runner/run/00"+i))),
+    load("Files/CopOut_techno.ogg","audio/ogg")
+  ]);
+  return {board,cop,logo,thief,music};
+}
+
+const C=window.CopOut, $=id=>document.getElementById(id);
+const field=$("field"),ctx=field.getContext("2d"), music=$("music");
+const img=url=>new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve(i);i.onerror=()=>reject(new Error("Asset could not be decoded"));i.src=url});
+let state=C.fresh(),gfx,prev=0,acc=0,quiet=false;
+music.volume=.55;
+function sprite(im,x,y,w,h,a,hx=.5,hy=.5){ctx.save();ctx.translate(x,y);ctx.rotate(a);ctx.drawImage(im,-w*hx,-h*hy,w,h);ctx.restore();}
+function paint(){
+ ctx.fillStyle="#333421";ctx.fillRect(0,0,C.W,C.H);
+ if(state.mode==="score"){
+  sprite(gfx.board,319,240,638,480,0);sprite(gfx.logo,571,420,68,66,0);return;
+ }
+ sprite(gfx.board,372.5,203,777,604,0);
+ for(const g of C.activeGuards(state))sprite(gfx.cop,g.x,g.y,120,55,g.a,.508475);
+ const r=state.runner,i=state.mode==="ready"?0:Math.floor(state.t*5)%6;
+ sprite(gfx.frames[i],r.x,r.y,70,70,Math.atan2(r.vy,r.vx),.508772);
+}
+function screen(){
+ $("hud").textContent="Score: "+state.score;
+ $("overlay").hidden=state.mode==="playing";
+ if(state.mode==="score"){
+   $("scene").textContent="The thief escaped";
+   $("help").textContent="Score: "+state.score+" · Best: "+state.best;
+   $("go").textContent="Play again";$("go").focus({preventScroll:true});
+ }else if(state.mode==="ready"){
+   $("scene").textContent="Cop Out";
+   $("help").textContent="Move the four cops together. Keep the thief from escaping.";
+   $("go").textContent="Play";
+ }
+}
+function loop(now){
+ const elapsed=prev?Math.min((now-prev)/1000,.1):0;prev=now;acc+=elapsed;
+ const mode=state.mode,score=state.score;
+ while(acc>=C.DT){C.step(state);acc-=C.DT;}
+ if(mode!==state.mode||score!==state.score)screen();
+ if(mode==="playing"&&state.mode==="score"){music.pause();music.currentTime=0;}
+ paint();requestAnimationFrame(loop);
+}
+function aim(e){const r=field.getBoundingClientRect();C.aim(state,(e.clientX-r.left)/r.width*C.W,(e.clientY-r.top)/r.height*C.H);}
+field.addEventListener("pointermove",aim);
+field.addEventListener("pointerdown",e=>{aim(e);field.setPointerCapture(e.pointerId);});
+field.addEventListener("keydown",e=>{
+ const d={ArrowLeft:[-16,0],ArrowRight:[16,0],ArrowUp:[0,-16],ArrowDown:[0,16]}[e.key];
+ if(!d)return;e.preventDefault();C.aim(state,state.pointer.x+d[0],state.pointer.y+d[1]);
+});
+$("go").addEventListener("click",()=>{
+ if(!gfx)return;
+ if(state.mode==="score")state=C.reset(state);
+ C.start(state);screen();field.focus({preventScroll:true});
+ if(!quiet)music.play().catch(()=>{});
+});
+$("mute").addEventListener("click",()=>{
+ quiet=!quiet; $("mute").setAttribute("aria-pressed",String(quiet));
+ $("mute").textContent=quiet?"Sound off":"Sound on";
+ if(quiet)music.pause();else if(state.mode==="playing")music.play().catch(()=>{});
+});
+archiveAssets().then(assets=>{music.src=assets.music;return Promise.all([img(assets.board),img(assets.cop),img(assets.logo),Promise.all(assets.thief.map(img))]);})
+ .then(([board,cop,logo,frames])=>{gfx={board,cop,logo,frames};$("go").disabled=false;screen();requestAnimationFrame(loop);})
+ .catch(e=>{$("help").textContent=e.message;});
+</script>
+</html>
