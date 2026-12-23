@@ -6,4 +6,4 @@ The modern Canvas port reinstates the 320×480 composition, original sprites, ho
 
 [Original trailer on Rinesh’s channel](https://www.youtube.com/watch?v=CsJFM3tOQSk)
 
-[Play Cyclic](https://rinesh.github.io/cyclic/) · [History and credits](https://rinesh.github.io/archive/cyclic.html) · [Recovered C++ source](source/)
+[Play Cyclic](https://rinesh.github.io/cyclic/) · [History and credits](https://rinesh.github.io/archive/cyclic.html) · [Recovered C++ source](source/) · [Recovered Flash source (2010)](flash-2010/)
